@@ -148,20 +148,20 @@
             <div id="claims-list" class="space-y-2.5"></div>
           </div>
 
-          <!-- Source Document Inspector -->
-          <div id="source-inspector" class="hidden card border-sky-500/30 space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-semibold text-sky-300">Source Inspector: <span id="inspector-source-title" class="text-white font-mono text-xs"></span></h3>
-              <button type="button" class="text-xs text-slate-400 hover:text-white" onclick="closeInspector()">Close</button>
-            </div>
-            <div id="inspector-chunks" class="space-y-2 max-h-72 overflow-y-auto text-xs"></div>
-          </div>
-
           <!-- Agent Trace -->
           <details class="card" open>
             <summary class="text-sm font-semibold text-white cursor-pointer">Agent Reasoning &amp; Tool Trace</summary>
             <div id="trace-list" class="mt-3 space-y-2 text-xs"></div>
           </details>
+        </div>
+
+        <!-- Source Document Inspector (independent of query results) -->
+        <div id="source-inspector" class="hidden card border-sky-500/30 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-sky-300">Source Inspector: <span id="inspector-source-title" class="text-white font-mono text-xs"></span></h3>
+            <button type="button" class="text-xs text-slate-400 hover:text-white" onclick="closeInspector()">Close</button>
+          </div>
+          <div id="inspector-chunks" class="space-y-2 max-h-72 overflow-y-auto text-xs"></div>
         </div>
       </div>
     </section>
