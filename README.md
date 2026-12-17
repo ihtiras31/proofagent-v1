@@ -1,10 +1,18 @@
 # ProofAgent (`v1.0.0`)
 
+[![CI: Ruff + Pytest](https://img.shields.io/badge/CI-Ruff_%2B_Pytest-22c55e?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![Tests: 55 Passed](https://img.shields.io/badge/Tests-55_Passed-10b981?style=flat-square&logo=pytest&logoColor=white)](tests/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![Hardware: Apple Silicon MPS | CUDA | CPU](https://img.shields.io/badge/Device-MPS_%7C_CUDA_%7C_CPU-8b5cf6?style=flat-square)](src/proofagent/config.py)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
+
 **100% Local, Evidence-Verified AI Research Agent, Self-Correcting Auditor & Apple M5 LoRA Lab**
 
 ProofAgent is an applied AI systems project built from scratch in pure Python—without black-box agent frameworks (`LangChain`, `LlamaIndex`) or external runtimes (`Ollama`). It runs open-weight Hugging Face models directly on `mps` (Apple Silicon), `cuda`, or `cpu`, pairs **Two-Stage Hybrid RAG + Cross-Encoder Reranking** with a **Self-Correcting Claim-Level Hallucination Auditor**, indexes public GitHub repositories on the fly, and includes an **Apple M5 LoRA Fine-Tuning Lab** with empirical scaling and before/after evaluation.
 
 ## UI Showcase
+
+![ProofAgent Live Verified Answer & Claim Audit](docs/screenshots/00_hero_verified_answer.png)
 
 | Live Research, GitHub Indexer & Source Inspector | 3-Model Apple M5 Scaling Benchmark | Apple M5 LoRA Fine-Tuning Lab |
 | :---: | :---: | :---: |
