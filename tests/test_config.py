@@ -13,6 +13,7 @@ def test_settings_defaults() -> None:
     assert settings.benchmark_models == [
         "Qwen/Qwen2.5-0.5B-Instruct",
         "Qwen/Qwen2.5-1.5B-Instruct",
+        "Qwen/Qwen2.5-3B-Instruct",
     ]
     assert settings.max_agent_steps == 4
     assert settings.chunk_size == 600

@@ -67,7 +67,14 @@ def _normalize_ws(text: str) -> str:
 
 
 def _token_overlap(claim_text: str, chunk_text: str) -> float:
-    claim_tokens = set(tokenize_text(claim_text))
+    stopwords = {
+        "the", "a", "an", "is", "are", "was", "were", "in", "on", "at", "to",
+        "for", "of", "and", "or", "with", "by", "as", "it", "that", "this",
+        "from", "be", "ve", "bir", "bu", "ile", "icin", "de", "da",
+    }
+    raw_claim = tokenize_text(claim_text)
+    content_claim = [tok for tok in raw_claim if tok not in stopwords]
+    claim_tokens = set(content_claim if len(content_claim) >= 2 else raw_claim)
     if not claim_tokens:
         return 0.0
     chunk_tokens = set(tokenize_text(chunk_text))
@@ -77,9 +84,15 @@ def _token_overlap(claim_text: str, chunk_text: str) -> float:
 class HallucinationAuditor:
     """Decomposes draft answers into claims, verifies grounding, and self-corrects."""
 
-    def __init__(self, llm: LLMBackend, min_overlap: float = 0.35) -> None:
+    def __init__(
+        self,
+        llm: LLMBackend,
+        min_overlap: float = 0.35,
+        claim_classifier: Callable[[str, str], ClaimStatus] | None = None,
+    ) -> None:
         self.llm = llm
         self.min_overlap = min_overlap
+        self.claim_classifier = claim_classifier
 
     def _query_llm_for_claims(
         self,
@@ -217,9 +230,14 @@ class HallucinationAuditor:
             best_chunk, overlap = self._best_chunk_match(claim_text, evidence_chunks)
             quote_chunk = self._quote_exists_in_chunks(quote, evidence_chunks)
 
+            if self.claim_classifier is not None and best_chunk is not None:
+                clf_label = self.claim_classifier(best_chunk.chunk.text, claim_text)
+                if clf_label in _VALID_STATUSES:
+                    status = clf_label
+
             if status == "SUPPORTED":
                 quote_invalid = quote is not None and quote_chunk is None
-                if (quote_invalid and overlap < 0.6) or (
+                if (quote_invalid and overlap < 0.45) or (
                     quote_chunk is None and overlap < self.min_overlap
                 ):
                     status = "UNSUPPORTED"

@@ -55,7 +55,7 @@ class HFLocalBackend:
         tokenizer = AutoTokenizer.from_pretrained(self.model_name)
         model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
-            torch_dtype=dtype,
+            dtype=dtype,
         )
         if (
             self.lora_adapter_path is not None

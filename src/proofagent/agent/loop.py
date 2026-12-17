@@ -29,7 +29,19 @@ Rules:
 - In final_answer, "answer" MUST be a concise plain-text sentence (never a nested JSON object),
   quoting exact numbers, identifiers, and terms from the retrieved text, with "abstained": false.
 - Never invent facts, numbers, or citations not present in tool observations.
-- Only set "abstained": true when the retrieved documents truly lack the answer."""
+- Only set "abstained": true when the retrieved documents truly lack the answer.
+
+Examples:
+- Question: "What smoothing constant k does RRF use?"
+  Step 1: {"thought": "Search docs.", "action": "search_docs", "args": {"query": "RRF k"}}
+  Observation: "[01_hybrid_rag_architecture.md | L18-L24] ... smoothing constant k = 60 ..."
+  Step 2: {"thought": "Found k = 60.", "action": "final_answer",
+           "answer": "RRF uses smoothing constant k = 60.", "abstained": false}
+- Question: "What was Acme Corp's 2029 revenue?"
+  Step 1: {"thought": "Search Acme.", "action": "search_docs", "args": {"query": "Acme 2029"}}
+  Observation: "No matching documents found..."
+  Step 2: {"thought": "Not in docs.", "action": "final_answer",
+           "answer": "Insufficient evidence in the knowledge base.", "abstained": true}"""
 
 
 class AgentStep(BaseModel):
@@ -279,6 +291,46 @@ class ResearchAgent:
                 on_event({"type": "step", "step": step.model_dump()})
             messages.append({"role": "assistant", "content": json.dumps(parsed)})
             messages.append({"role": "user", "content": f"Tool observation:\n{observation}"})
+
+        if retrieved_map:
+            synth_messages = messages + [
+                {
+                    "role": "user",
+                    "content": (
+                        "You have reached the step limit. Synthesize a concise plain-text "
+                        "final_answer JSON now using ONLY the retrieved observations above, "
+                        'or set "abstained": true if the answer is absent.'
+                    ),
+                }
+            ]
+            parsed_synth = self._generate_parsed(synth_messages, gen_results)
+            if parsed_synth and parsed_synth.get("action") == "final_answer":
+                raw_ans = parsed_synth.get("answer", "")
+                if isinstance(raw_ans, dict):
+                    synth_answer = ", ".join(f"{k}: {v}" for k, v in raw_ans.items()).strip()
+                elif isinstance(raw_ans, list):
+                    synth_answer = ", ".join(str(x) for x in raw_ans).strip()
+                else:
+                    synth_answer = str(raw_ans).strip()
+                synth_abstained = bool(parsed_synth.get("abstained", False))
+                if synth_answer:
+                    step = AgentStep(
+                        step_num=self.max_steps + 1,
+                        thought="Synthesizing grounded final answer from retrieved observations.",
+                        tool_name="final_answer",
+                        tool_args={},
+                        observation=None,
+                    )
+                    steps.append(step)
+                    if on_event is not None:
+                        on_event({"type": "step", "step": step.model_dump()})
+                    return AgentResponse(
+                        answer=synth_answer,
+                        abstained=synth_abstained,
+                        steps=steps,
+                        retrieved_chunks=list(retrieved_map.values()),
+                        telemetry=self._aggregate_telemetry(gen_results),
+                    )
 
         return AgentResponse(
             answer=(

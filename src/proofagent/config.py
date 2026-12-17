@@ -37,6 +37,7 @@ class Settings(BaseModel):
         default_factory=lambda: [
             "Qwen/Qwen2.5-0.5B-Instruct",
             "Qwen/Qwen2.5-1.5B-Instruct",
+            "Qwen/Qwen2.5-3B-Instruct",
         ]
     )
     max_agent_steps: int = 4
