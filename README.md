@@ -54,12 +54,14 @@ uv run proofagent-bench --mock
 
 ## Benchmark Results (Apple M5, 16 GB Unified Memory)
 
-> *Ready to run locally with `uv sync --extra local-llm --extra dev && uv run proofagent-bench`.*
+Measured on **2026-12-17** using `uv run proofagent-bench` on Apple M5 (`mps`, `float16`, sequential model unloading) over the 12-question golden dataset (8 grounded + 4 unanswerable trap questions, with `paraphrase-multilingual-MiniLM-L12-v2` dense embeddings + BM25 RRF):
 
 | Model | Faithfulness (%) | Recall@3 (%) | Trap Abstention (%) | Avg Latency (s) | Throughput (tok/s) | Peak Memory (MB) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Qwen/Qwen2.5-0.5B-Instruct` | *Run `proofagent-bench`* | — | — | — | — | — |
-| `Qwen/Qwen2.5-1.5B-Instruct` | *Run `proofagent-bench`* | — | — | — | — | — |
+| `Qwen/Qwen2.5-0.5B-Instruct` | 100.0% | 100.0% | 100.0% | 3.02 | 78.7 | 1416.8 |
+| `Qwen/Qwen2.5-1.5B-Instruct` | 100.0% | 100.0% | 100.0% | 8.49 | 27.2 | 3419.0 |
+
+Raw outputs are saved in [`data/eval/m5_benchmark.json`](data/eval/m5_benchmark.json) and [`data/eval/m5_benchmark.md`](data/eval/m5_benchmark.md).
 
 ## Project Structure
 
