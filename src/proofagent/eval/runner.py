@@ -15,6 +15,7 @@ from proofagent.models.base import LLMBackend
 from proofagent.models.hf_local import HFLocalBackend
 from proofagent.models.mock import MockLLMBackend
 from proofagent.rag.loader import load_directory
+from proofagent.rag.reranker import CrossEncoderReranker, LexicalOverlapReranker, Reranker
 from proofagent.rag.retriever import (
     Embedder,
     HashEmbedder,
@@ -38,6 +39,7 @@ class ModelBenchmarkSummary(BaseModel):
     """Aggregated evaluation and performance metrics for one evaluated model."""
 
     model_name: str
+    answer_correctness_pct: float = 0.0
     faithfulness_pct: float
     recall_at_3_pct: float
     trap_abstention_pct: float
@@ -52,6 +54,15 @@ def default_embedder(settings: Settings) -> Embedder:
     if importlib.util.find_spec("sentence_transformers") is not None:
         return SentenceTransformerEmbedder(model_name=settings.embedding_model)
     return HashEmbedder()
+
+
+def default_reranker(settings: Settings) -> Reranker | None:
+    """Select CrossEncoderReranker when enabled & installed, else LexicalOverlapReranker."""
+    if not settings.use_reranker:
+        return None
+    if importlib.util.find_spec("sentence_transformers") is not None:
+        return CrossEncoderReranker(model_name=settings.reranker_model)
+    return LexicalOverlapReranker()
 
 
 def _build_mock_benchmark_backend(model_name: str) -> MockLLMBackend:
@@ -94,11 +105,12 @@ def _build_mock_benchmark_backend(model_name: str) -> MockLLMBackend:
                     "abstained": True,
                 }
             )
+        obs_excerpt = user_msg.replace("Tool observation:\n", "").strip()[:280]
         return json.dumps(
             {
                 "thought": "Found supporting evidence.",
                 "action": "final_answer",
-                "answer": "Grounded answer based on retrieved documentation.",
+                "answer": f"Grounded answer: {obs_excerpt}",
                 "abstained": False,
             }
         )
@@ -124,7 +136,11 @@ class BenchmarkRunner:
     def _prepare_retriever(self, docs_dir: Path | None) -> HybridRetriever:
         retriever = self.retriever
         if retriever is None:
-            retriever = HybridRetriever(embedder=default_embedder(self.settings))
+            retriever = HybridRetriever(
+                embedder=default_embedder(self.settings),
+                reranker=default_reranker(self.settings),
+                candidate_pool=self.settings.rerank_candidate_pool,
+            )
         if not retriever.chunks and docs_dir is not None and docs_dir.exists():
             chunks = load_directory(
                 docs_dir,
@@ -158,6 +174,7 @@ class BenchmarkRunner:
                 )
                 auditor = HallucinationAuditor(llm=backend)
 
+                correctness_scores: list[float] = []
                 faithfulness_scores: list[float] = []
                 recall_hits: list[bool] = []
                 trap_hits: list[bool] = []
@@ -167,25 +184,40 @@ class BenchmarkRunner:
 
                 for item in questions:
                     response = agent.run(item.question)
-                    audit = auditor.audit(
+                    corrected_answer, corrected_abstained, audit = auditor.audit_and_correct(
                         response.answer,
                         response.retrieved_chunks,
                         abstained=response.abstained,
+                        enable_correction=self.settings.enable_self_correction,
                     )
                     faithfulness_scores.append(audit.faithfulness_score)
 
-                    if not item.is_trap and item.expected_doc:
-                        top3_hits = (
-                            response.retrieved_chunks[:3]
-                            if response.retrieved_chunks
-                            else retriever.search(item.question, top_k=3)
-                        )
-                        hit_sources = {r.chunk.source for r in top3_hits}
-                        recall_hits.append(item.expected_doc in hit_sources)
+                    if not item.is_trap:
+                        if corrected_abstained:
+                            correctness_scores.append(0.0)
+                        elif item.expected_keywords:
+                            ans_lower = corrected_answer.lower()
+                            matched = sum(
+                                1 for kw in item.expected_keywords if kw.lower() in ans_lower
+                            )
+                            correctness_scores.append(
+                                (matched / len(item.expected_keywords)) * 100.0
+                            )
+                        else:
+                            correctness_scores.append(100.0)
+
+                        if item.expected_doc:
+                            top3_hits = (
+                                response.retrieved_chunks[:3]
+                                if response.retrieved_chunks
+                                else retriever.search(item.question, top_k=3)
+                            )
+                            hit_sources = {r.chunk.source for r in top3_hits}
+                            recall_hits.append(item.expected_doc in hit_sources)
 
                     if item.is_trap:
-                        abstained_cleanly = response.abstained or (
-                            "insufficient evidence" in response.answer.lower()
+                        abstained_cleanly = corrected_abstained or (
+                            "insufficient evidence" in corrected_answer.lower()
                         )
                         trap_hits.append(abstained_cleanly)
 
@@ -197,6 +229,11 @@ class BenchmarkRunner:
                 summaries.append(
                     ModelBenchmarkSummary(
                         model_name=model_name,
+                        answer_correctness_pct=round(
+                            sum(correctness_scores) / len(correctness_scores), 2
+                        )
+                        if correctness_scores
+                        else 100.0,
                         faithfulness_pct=round(sum(faithfulness_scores) / n_q, 2),
                         recall_at_3_pct=round(
                             (sum(recall_hits) / len(recall_hits)) * 100.0, 2
@@ -223,13 +260,14 @@ class BenchmarkRunner:
 def format_markdown_table(summaries: list[ModelBenchmarkSummary]) -> str:
     """Format benchmark summaries into a GitHub-flavored Markdown comparison table."""
     header = (
-        "| Model | Faithfulness (%) | Recall@3 (%) | Trap Abstention (%) | "
+        "| Model | Correctness (%) | Faithfulness (%) | Recall@3 (%) | Trap Abstention (%) | "
         "Avg Latency (s) | Throughput (tok/s) | Peak Memory (MB) |\n"
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |"
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
     )
     rows = [
         (
-            f"| `{s.model_name}` | {s.faithfulness_pct:.1f}% | {s.recall_at_3_pct:.1f}% | "
+            f"| `{s.model_name}` | {s.answer_correctness_pct:.1f}% | "
+            f"{s.faithfulness_pct:.1f}% | {s.recall_at_3_pct:.1f}% | "
             f"{s.trap_abstention_pct:.1f}% | {s.avg_latency_sec:.2f} | "
             f"{s.avg_tokens_per_sec:.1f} | {s.peak_memory_mb:.1f} |"
         )
@@ -283,7 +321,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     factory = _build_mock_benchmark_backend if args.mock else None
-    retriever = HybridRetriever(embedder=HashEmbedder()) if args.mock else None
+    retriever = (
+        HybridRetriever(embedder=HashEmbedder(), reranker=LexicalOverlapReranker())
+        if args.mock
+        else None
+    )
 
     runner = BenchmarkRunner(
         retriever=retriever,

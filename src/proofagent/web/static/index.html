@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProofAgent — Evidence-Verified Local AI Agent</title>
+  <title>ProofAgent v2 — Evidence-Verified Local AI Agent</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -15,30 +15,32 @@
         <div class="flex items-center gap-3">
           <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 font-bold border border-emerald-500/30">P</span>
           <h1 class="text-2xl font-bold tracking-tight text-white">ProofAgent</h1>
-          <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">100% Local</span>
+          <span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">v2.0 Local</span>
         </div>
-        <p class="text-sm text-slate-400 mt-1">Hybrid RAG · Bounded Tool-Calling Agent · Claim-Level Hallucination Auditor</p>
+        <p class="text-sm text-slate-400 mt-1">Hybrid RAG + Cross-Encoder Reranker · Self-Correcting Auditor · Apple M5 LoRA Lab</p>
       </div>
       <div id="health-badges" class="flex flex-wrap gap-2 text-xs">
         <span class="badge">Device: <strong id="badge-device" class="text-emerald-400">...</strong></span>
-        <span class="badge">Indexed Chunks: <strong id="badge-chunks" class="text-sky-400">...</strong></span>
+        <span class="badge">Chunks: <strong id="badge-chunks" class="text-sky-400">...</strong></span>
+        <span class="badge">Reranker: <strong id="badge-reranker" class="text-violet-300">...</strong></span>
         <span class="badge">Model: <strong id="badge-model" class="text-amber-300">...</strong></span>
       </div>
     </header>
 
     <!-- Tabs -->
-    <nav class="flex gap-2 mt-6 border-b border-slate-800 pb-3">
-      <button id="tab-btn-ask" class="tab-btn active" onclick="switchTab('ask')">Research &amp; Hallucination Audit</button>
+    <nav class="flex flex-wrap gap-2 mt-6 border-b border-slate-800 pb-3">
+      <button id="tab-btn-ask" class="tab-btn active" onclick="switchTab('ask')">Live Research &amp; Audit</button>
       <button id="tab-btn-bench" class="tab-btn" onclick="switchTab('bench')">Multi-Model Benchmark</button>
+      <button id="tab-btn-lora" class="tab-btn" onclick="switchTab('lora')">LoRA Fine-Tuning Lab</button>
     </nav>
 
     <!-- Tab 1: Ask & Audit -->
     <section id="tab-ask" class="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <!-- Left Sidebar: Ingest -->
+      <!-- Left Sidebar: Ingest & KB Manager -->
       <aside class="card lg:col-span-1 space-y-5">
         <div>
           <h2 class="text-base font-semibold text-white">Knowledge Base</h2>
-          <p class="text-xs text-slate-400 mt-1">Sample AI engineering docs are pre-loaded. Upload your own <code>.md</code>, <code>.txt</code>, <code>.py</code>, or <code>.pdf</code> files (TR or EN).</p>
+          <p class="text-xs text-slate-400 mt-1">Upload <code>.md</code>, <code>.txt</code>, <code>.py</code>, or <code>.pdf</code> files (Turkish or English).</p>
         </div>
 
         <form id="upload-form" class="space-y-3">
@@ -53,19 +55,37 @@
           <button id="note-btn" type="button" class="w-full py-1.5 px-3 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 text-xs font-medium transition">Add Text Snippet</button>
         </div>
 
-        <div id="ingest-status" class="text-xs text-slate-400"></div>
+        <div id="ingest-status" class="text-xs text-emerald-400"></div>
+
+        <div class="pt-3 border-t border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-400">Indexed Documents</h3>
+            <button id="reset-docs-btn" type="button" class="text-[11px] text-sky-400 hover:text-sky-300">Reset Sample Docs</button>
+          </div>
+          <div id="docs-list" class="space-y-1.5 max-h-56 overflow-y-auto text-xs"></div>
+        </div>
       </aside>
 
-      <!-- Main Panel: Query + Claims + Trace -->
+      <!-- Main Panel: Query + Live Stream + Claims + Trace -->
       <div class="lg:col-span-2 space-y-5">
         <div class="card space-y-3">
           <div class="flex flex-wrap gap-2 items-center justify-between">
-            <label for="question-input" class="text-sm font-semibold text-white">Ask a Question</label>
-            <select id="ask-model-select" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1 text-xs text-slate-200">
-              <option value="Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</option>
-              <option value="Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</option>
-              <option value="Qwen/Qwen2.5-3B-Instruct">Qwen2.5-3B-Instruct</option>
-            </select>
+            <div class="flex items-center gap-3">
+              <label for="question-input" class="text-sm font-semibold text-white">Ask a Question</label>
+              <span id="context-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Context: 0 turns</span>
+              <button id="clear-ctx-btn" type="button" class="text-[11px] text-slate-400 hover:text-white">Clear</button>
+            </div>
+            <div class="flex items-center gap-3">
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input id="self-correct-toggle" type="checkbox" checked class="accent-emerald-500" />
+                Self-Correct
+              </label>
+              <select id="ask-model-select" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1 text-xs text-slate-200">
+                <option value="Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</option>
+                <option value="Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</option>
+                <option value="Qwen/Qwen2.5-3B-Instruct">Qwen2.5-3B-Instruct</option>
+              </select>
+            </div>
           </div>
           <textarea id="question-input" rows="3" placeholder="Ask about Hybrid RAG, Apple Silicon memory, or try a trap question..." class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"></textarea>
 
@@ -75,12 +95,25 @@
             <button type="button" class="chip border-amber-500/30 text-amber-300" onclick="setSampleQuery('What was Anthropic exact Q4 2026 enterprise API revenue?')">Trap Question</button>
           </div>
 
-          <button id="ask-btn" type="button" class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">Run Agent &amp; Audit Claims</button>
+          <button id="ask-btn" type="button" class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">Stream Agent &amp; Audit Claims</button>
         </div>
 
-        <div id="ask-loading" class="hidden card text-sm text-slate-300">Running local agent &amp; verifying claims...</div>
+        <!-- Live Streaming Progress -->
+        <div id="ask-stream-box" class="hidden card space-y-2 border-sky-500/30">
+          <div class="flex items-center gap-2 text-xs font-semibold text-sky-300">
+            <span class="pulse-dot"></span>
+            <span id="stream-status-text">Initializing agent...</span>
+          </div>
+          <div id="stream-steps-live" class="space-y-1.5 text-xs text-slate-300"></div>
+        </div>
 
         <div id="ask-results" class="hidden space-y-5">
+          <!-- Self-Correction Notice -->
+          <div id="self-correct-banner" class="hidden card border-violet-500/40 bg-violet-950/20 space-y-1.5">
+            <div class="text-xs font-semibold text-violet-300">Self-Correction Triggered</div>
+            <p id="self-correct-detail" class="text-xs text-slate-300"></p>
+          </div>
+
           <!-- Answer + Faithfulness Summary -->
           <div class="card space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -91,6 +124,7 @@
               <div class="flex items-center gap-3 text-xs">
                 <span>Faithfulness: <strong id="faithfulness-score" class="text-emerald-400 text-sm">100%</strong></span>
                 <span class="text-slate-400" id="telemetry-line"></span>
+                <button id="export-md-btn" type="button" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Export .md</button>
               </div>
             </div>
             <p id="answer-text" class="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap"></p>
@@ -103,7 +137,7 @@
           </div>
 
           <!-- Agent Trace -->
-          <details class="card">
+          <details class="card" open>
             <summary class="text-sm font-semibold text-white cursor-pointer">Agent Reasoning &amp; Tool Trace</summary>
             <div id="trace-list" class="mt-3 space-y-2 text-xs"></div>
           </details>
@@ -116,22 +150,25 @@
       <div class="card flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h2 class="text-base font-semibold text-white">Sequential Multi-Model Evaluation</h2>
-          <p class="text-xs text-slate-400 mt-1">Evaluates models one at a time on the 12-question golden dataset (8 grounded + 4 unanswerable trap questions), flushing device memory between runs.</p>
+          <p class="text-xs text-slate-400 mt-1">Measures Answer Correctness, Faithfulness, Recall@3, Trap Abstention, Speed &amp; Memory sequentially across open-weight models.</p>
         </div>
-        <button id="bench-btn" type="button" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shrink-0">Run Benchmark</button>
+        <button id="bench-btn" type="button" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shrink-0">Run Live Benchmark</button>
       </div>
 
       <div id="bench-loading" class="hidden card text-sm text-slate-300">Running sequential evaluation across selected models...</div>
+
+      <div id="bench-charts" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4"></div>
 
       <div id="bench-results" class="hidden card overflow-x-auto">
         <table class="w-full text-left text-sm">
           <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
             <tr>
               <th class="py-2.5 pr-4">Model</th>
+              <th class="py-2.5 px-3">Correctness</th>
               <th class="py-2.5 px-3">Faithfulness</th>
               <th class="py-2.5 px-3">Recall@3</th>
               <th class="py-2.5 px-3">Trap Abstention</th>
-              <th class="py-2.5 px-3">Avg Latency</th>
+              <th class="py-2.5 px-3">Latency</th>
               <th class="py-2.5 px-3">Throughput</th>
               <th class="py-2.5 pl-3">Peak Mem</th>
             </tr>
@@ -139,6 +176,15 @@
           <tbody id="bench-tbody" class="divide-y divide-slate-800/80"></tbody>
         </table>
       </div>
+    </section>
+
+    <!-- Tab 3: LoRA Lab -->
+    <section id="tab-lora" class="hidden mt-6 space-y-5">
+      <div class="card space-y-2">
+        <h2 class="text-base font-semibold text-white">Apple M5 LoRA Fine-Tuning Lab (Adversarial Claim Verifier)</h2>
+        <p class="text-xs text-slate-400">Compares Base <code>Qwen2.5-0.5B-Instruct</code> against a LoRA fine-tuned adapter trained on 120 bilingual adversarial claim-evidence pairs and evaluated on 30 held-out test cases.</p>
+      </div>
+      <div id="lora-content" class="card text-sm text-slate-300">Loading LoRA experiment status...</div>
     </section>
   </div>
 
