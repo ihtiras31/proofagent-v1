@@ -23,8 +23,10 @@ from proofagent.eval.runner import (
     default_reranker,
     format_markdown_table,
 )
+from proofagent.finetune.lora import LoRAClaimVerifier
 from proofagent.models.base import LLMBackend
 from proofagent.models.hf_local import HFLocalBackend
+from proofagent.rag.github_ingest import fetch_github_repo_chunks
 from proofagent.rag.loader import SUPPORTED_EXTENSIONS, load_and_chunk_file, load_directory
 from proofagent.rag.retriever import HybridRetriever, RetrievalResult
 
@@ -39,6 +41,14 @@ class AskRequest(BaseModel):
     top_k: int = Field(default=4, ge=1, le=12)
     chat_history: list[dict[str, str]] = Field(default_factory=list)
     enable_self_correction: bool = True
+    use_lora_auditor: bool = False
+
+
+class GitHubIngestRequest(BaseModel):
+    """Public GitHub repository URL or 'owner/repo' string to index."""
+
+    repo: str = Field(..., min_length=3)
+    max_files: int = Field(default=20, ge=1, le=50)
 
 
 class AskResponse(BaseModel):
@@ -119,6 +129,7 @@ def create_app(
     app.state.llm = active_llm
     app.state.backend_factory = factory
     app.state.custom_llm_injected = llm is not None
+    app.state.lora_verifier = None
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -162,15 +173,14 @@ def create_app(
             "total_chunks": len(app.state.retriever.chunks),
         }
 
-    @app.delete("/documents/{source}")
-    def delete_document(source: str) -> dict[str, Any]:
-        removed = app.state.retriever.remove_document(source)
-        if removed == 0:
+    @app.get("/documents/view")
+    def view_document(source: str) -> dict[str, Any]:
+        chunks = app.state.retriever.get_document_chunks(source)
+        if not chunks:
             raise HTTPException(status_code=404, detail=f"Document '{source}' not found")
         return {
-            "removed_chunks": removed,
-            "total_chunks": len(app.state.retriever.chunks),
-            "documents": app.state.retriever.list_documents(),
+            "source": source,
+            "chunks": [c.model_dump() for c in chunks],
         }
 
     @app.post("/documents/reset")
@@ -182,6 +192,54 @@ def create_app(
             "total_chunks": len(app.state.retriever.chunks),
             "documents": app.state.retriever.list_documents(),
         }
+
+    @app.delete("/documents")
+    def delete_document_query(source: str) -> dict[str, Any]:
+        removed = app.state.retriever.remove_document(source)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail=f"Document '{source}' not found")
+        return {
+            "removed_chunks": removed,
+            "total_chunks": len(app.state.retriever.chunks),
+            "documents": app.state.retriever.list_documents(),
+        }
+
+    @app.delete("/documents/{source:path}")
+    def delete_document(source: str) -> dict[str, Any]:
+        removed = app.state.retriever.remove_document(source)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail=f"Document '{source}' not found")
+        return {
+            "removed_chunks": removed,
+            "total_chunks": len(app.state.retriever.chunks),
+            "documents": app.state.retriever.list_documents(),
+        }
+
+    @app.post("/ingest/github", response_model=IngestResponse)
+    def ingest_github(payload: GitHubIngestRequest) -> IngestResponse:
+        try:
+            chunks, sources = fetch_github_repo_chunks(
+                payload.repo,
+                max_files=payload.max_files,
+                chunk_size=cfg.chunk_size,
+                overlap=cfg.chunk_overlap,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"GitHub fetch error: {exc}") from exc
+
+        if not chunks:
+            raise HTTPException(
+                status_code=404,
+                detail="No supported .md/.py/.txt files found in repository",
+            )
+        added = app.state.retriever.add_chunks(chunks)
+        return IngestResponse(
+            added_chunks=added,
+            total_chunks=len(app.state.retriever.chunks),
+            sources=sources,
+        )
 
     @app.post("/ingest", response_model=IngestResponse)
     async def ingest(request: Request) -> IngestResponse:
@@ -267,7 +325,14 @@ def create_app(
         if on_event is not None:
             on_event({"type": "status", "message": "Auditing claims against retrieved quotes..."})
 
-        auditor = HallucinationAuditor(llm=current_llm)
+        claim_clf = None
+        adapter_exists = (cfg.lora_adapter_dir / "adapter_config.json").exists()
+        if payload.use_lora_auditor and adapter_exists:
+            if app.state.lora_verifier is None:
+                app.state.lora_verifier = LoRAClaimVerifier(adapter_dir=cfg.lora_adapter_dir)
+            claim_clf = app.state.lora_verifier.classify
+
+        auditor = HallucinationAuditor(llm=current_llm, claim_classifier=claim_clf)
         corrected_answer, corrected_abstained, audit_report = auditor.audit_and_correct(
             agent_resp.answer,
             agent_resp.retrieved_chunks,
