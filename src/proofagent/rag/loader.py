@@ -23,7 +23,9 @@ def _validate_chunk_params(chunk_size: int, overlap: int) -> None:
     if overlap < 0:
         raise ValueError(f"overlap must be non-negative, got {overlap}")
     if overlap >= chunk_size:
-        raise ValueError(f"overlap ({overlap}) must be strictly smaller than chunk_size ({chunk_size})")
+        raise ValueError(
+            f"overlap ({overlap}) must be strictly smaller than chunk_size ({chunk_size})"
+        )
 
 
 def _split_text_windows(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int, str]]:
