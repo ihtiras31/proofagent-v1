@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "proofagent"
-version = "0.1.0"
+version = "0.2.0"
 description = "100% local, evidence-verified AI research agent with Hybrid RAG, Claim-Level Hallucination Auditor, and Multi-Model Benchmarking."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,6 +24,7 @@ local-llm = [
     "transformers>=4.45.0",
     "sentence-transformers>=3.0.0",
     "accelerate>=0.34.0",
+    "peft>=0.13.0",
 ]
 dev = [
     "pytest>=8.3.0",
@@ -32,6 +33,7 @@ dev = [
 
 [project.scripts]
 proofagent-bench = "proofagent.eval.runner:main"
+proofagent-train-lora = "proofagent.finetune.lora:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/proofagent"]

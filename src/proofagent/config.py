@@ -28,6 +28,10 @@ class Settings(BaseModel):
     """Runtime settings for ProofAgent RAG, Agent Loop, Auditor, and Benchmark."""
 
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    reranker_model: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+    use_reranker: bool = True
+    rerank_candidate_pool: int = 10
+    enable_self_correction: bool = True
     default_llm_model: str = "Qwen/Qwen2.5-1.5B-Instruct"
     benchmark_models: list[str] = Field(
         default_factory=lambda: [
@@ -41,3 +45,6 @@ class Settings(BaseModel):
     top_k_retrieval: int = 4
     data_dir: Path = Field(default_factory=lambda: PROJECT_ROOT / "data")
     index_dir: Path = Field(default_factory=lambda: PROJECT_ROOT / "data" / "index")
+    lora_adapter_dir: Path = Field(
+        default_factory=lambda: PROJECT_ROOT / "data" / "lora_auditor"
+    )
