@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "proofagent"
-version = "0.2.0"
+version = "1.0.0"
 description = "100% local, evidence-verified AI research agent with Hybrid RAG, Claim-Level Hallucination Auditor, and Multi-Model Benchmarking."
 readme = "README.md"
 requires-python = ">=3.12"

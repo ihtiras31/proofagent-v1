@@ -9,6 +9,7 @@ from typing import Any
 
 from proofagent.config import Settings, detect_device
 from proofagent.finetune.dataset import ClaimExample, generate_claim_splits, save_splits
+from proofagent.models.hf_local import HFLocalBackend
 
 LABELS: tuple[str, ...] = ("SUPPORTED", "CONTRADICTED", "UNSUPPORTED")
 
@@ -181,7 +182,7 @@ def train_and_evaluate_lora(
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
     # Load in float32 on MPS/CPU so backward gradients never hit float16 NaN overflow
-    model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=torch.float32)
+    model = AutoModelForCausalLM.from_pretrained(base_model, dtype=torch.float32)
     model.to(device)
 
     try:
@@ -321,3 +322,34 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(json.dumps(report, indent=2))
     return 0
+
+
+class LoRAClaimVerifier:
+    """Inference wrapper using the Apple M5 LoRA-fine-tuned claim verifier adapter."""
+
+    def __init__(
+        self,
+        base_model: str = "Qwen/Qwen2.5-0.5B-Instruct",
+        adapter_dir: Path | None = None,
+        device: str | None = None,
+    ) -> None:
+        settings = Settings()
+        self.adapter_dir = adapter_dir or settings.lora_adapter_dir
+        self._backend = HFLocalBackend(
+            model_name=base_model,
+            device=device,
+            lora_adapter_path=self.adapter_dir,
+        )
+
+    def classify(self, evidence: str, claim: str) -> str:
+        """Classify a claim against an evidence passage into SUPPORTED/CONTRADICTED/UNSUPPORTED."""
+        messages = [
+            {"role": "system", "content": VERIFIER_SYSTEM_PROMPT},
+            {"role": "user", "content": f"Evidence: {evidence}\nClaim: {claim}\nLabel:"},
+        ]
+        res = self._backend.generate(messages, max_new_tokens=8, temperature=0.0)
+        return extract_label(res.text)
+
+    def unload(self) -> None:
+        """Release adapter and base weights from device memory."""
+        self._backend.unload()

@@ -112,7 +112,7 @@ def create_app(
     app = FastAPI(
         title="ProofAgent API",
         description="Local Evidence-Verified AI Research Agent & Multi-Model Evaluator",
-        version="0.2.0",
+        version="1.0.0",
     )
     app.state.settings = cfg
     app.state.retriever = active_retriever
@@ -146,7 +146,7 @@ def create_app(
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "0.2.0",
+            "version": "1.0.0",
             "device": detect_device(),
             "indexed_chunks": len(app.state.retriever.chunks),
             "documents": app.state.retriever.list_documents(),
