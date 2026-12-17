@@ -1,12 +1,15 @@
-"""FastAPI REST API and static Web UI host for ProofAgent."""
+"""FastAPI REST API, SSE streaming endpoint, KB management, and Web UI host."""
 
+import json
+import queue
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -17,6 +20,7 @@ from proofagent.eval.runner import (
     BenchmarkRunner,
     ModelBenchmarkSummary,
     default_embedder,
+    default_reranker,
     format_markdown_table,
 )
 from proofagent.models.base import LLMBackend
@@ -33,6 +37,8 @@ class AskRequest(BaseModel):
     question: str = Field(..., min_length=1)
     model_name: str | None = None
     top_k: int = Field(default=4, ge=1, le=12)
+    chat_history: list[dict[str, str]] = Field(default_factory=list)
+    enable_self_correction: bool = True
 
 
 class AskResponse(BaseModel):
@@ -68,6 +74,18 @@ class IngestResponse(BaseModel):
     sources: list[str]
 
 
+def _load_sample_docs_into(retriever: HybridRetriever, cfg: Settings) -> int:
+    sample_docs_dir = cfg.data_dir / "sample_docs"
+    if not sample_docs_dir.exists():
+        return 0
+    chunks = load_directory(
+        sample_docs_dir,
+        chunk_size=cfg.chunk_size,
+        overlap=cfg.chunk_overlap,
+    )
+    return retriever.add_chunks(chunks)
+
+
 def create_app(
     settings: Settings | None = None,
     llm: LLMBackend | None = None,
@@ -78,16 +96,13 @@ def create_app(
     cfg = settings or Settings()
     active_retriever = retriever
     if active_retriever is None:
-        active_retriever = HybridRetriever(embedder=default_embedder(cfg))
+        active_retriever = HybridRetriever(
+            embedder=default_embedder(cfg),
+            reranker=default_reranker(cfg),
+            candidate_pool=cfg.rerank_candidate_pool,
+        )
     if not active_retriever.chunks:
-        sample_docs_dir = cfg.data_dir / "sample_docs"
-        if sample_docs_dir.exists():
-            chunks = load_directory(
-                sample_docs_dir,
-                chunk_size=cfg.chunk_size,
-                overlap=cfg.chunk_overlap,
-            )
-            active_retriever.add_chunks(chunks)
+        _load_sample_docs_into(active_retriever, cfg)
 
     factory: Callable[[str], LLMBackend] = backend_factory or (
         lambda name: HFLocalBackend(model_name=name)
@@ -97,7 +112,7 @@ def create_app(
     app = FastAPI(
         title="ProofAgent API",
         description="Local Evidence-Verified AI Research Agent & Multi-Model Evaluator",
-        version="0.1.0",
+        version="0.2.0",
     )
     app.state.settings = cfg
     app.state.retriever = active_retriever
@@ -107,6 +122,18 @@ def create_app(
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    def _select_llm(requested_model: str | None) -> LLMBackend:
+        current_llm: LLMBackend = app.state.llm
+        if (
+            requested_model
+            and requested_model != current_llm.model_name
+            and not app.state.custom_llm_injected
+        ):
+            current_llm.unload()
+            current_llm = app.state.backend_factory(requested_model)
+            app.state.llm = current_llm
+        return current_llm
 
     @app.get("/", include_in_schema=False)
     def serve_ui() -> FileResponse:
@@ -119,10 +146,41 @@ def create_app(
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "version": "0.2.0",
             "device": detect_device(),
             "indexed_chunks": len(app.state.retriever.chunks),
+            "documents": app.state.retriever.list_documents(),
             "default_model": app.state.llm.model_name,
             "benchmark_models": app.state.settings.benchmark_models,
+            "reranker_enabled": app.state.retriever.reranker is not None,
+        }
+
+    @app.get("/documents")
+    def list_documents() -> dict[str, Any]:
+        return {
+            "documents": app.state.retriever.list_documents(),
+            "total_chunks": len(app.state.retriever.chunks),
+        }
+
+    @app.delete("/documents/{source}")
+    def delete_document(source: str) -> dict[str, Any]:
+        removed = app.state.retriever.remove_document(source)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail=f"Document '{source}' not found")
+        return {
+            "removed_chunks": removed,
+            "total_chunks": len(app.state.retriever.chunks),
+            "documents": app.state.retriever.list_documents(),
+        }
+
+    @app.post("/documents/reset")
+    def reset_documents() -> dict[str, Any]:
+        app.state.retriever.clear()
+        added = _load_sample_docs_into(app.state.retriever, cfg)
+        return {
+            "added_chunks": added,
+            "total_chunks": len(app.state.retriever.chunks),
+            "documents": app.state.retriever.list_documents(),
         }
 
     @app.post("/ingest", response_model=IngestResponse)
@@ -186,17 +244,13 @@ def create_app(
             sources=sources,
         )
 
-    @app.post("/ask", response_model=AskResponse)
-    def ask(payload: AskRequest) -> AskResponse:
-        current_llm: LLMBackend = app.state.llm
-        if (
-            payload.model_name
-            and payload.model_name != current_llm.model_name
-            and not app.state.custom_llm_injected
-        ):
-            current_llm.unload()
-            current_llm = app.state.backend_factory(payload.model_name)
-            app.state.llm = current_llm
+    def _run_pipeline(
+        payload: AskRequest,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> AskResponse:
+        current_llm = _select_llm(payload.model_name)
+        if on_event is not None:
+            on_event({"type": "status", "message": f"Running agent ({current_llm.model_name})..."})
 
         agent = ResearchAgent(
             llm=current_llm,
@@ -204,22 +258,74 @@ def create_app(
             max_steps=cfg.max_agent_steps,
             top_k=payload.top_k,
         )
-        agent_resp = agent.run(payload.question)
+        agent_resp = agent.run(
+            payload.question,
+            chat_history=payload.chat_history,
+            on_event=on_event,
+        )
+
+        if on_event is not None:
+            on_event({"type": "status", "message": "Auditing claims against retrieved quotes..."})
+
         auditor = HallucinationAuditor(llm=current_llm)
-        audit_report = auditor.audit(
+        corrected_answer, corrected_abstained, audit_report = auditor.audit_and_correct(
             agent_resp.answer,
             agent_resp.retrieved_chunks,
             abstained=agent_resp.abstained,
+            enable_correction=payload.enable_self_correction,
+            on_event=on_event,
         )
         return AskResponse(
             model_name=current_llm.model_name,
-            answer=agent_resp.answer,
-            abstained=agent_resp.abstained,
+            answer=corrected_answer,
+            abstained=corrected_abstained,
             audit=audit_report,
             steps=agent_resp.steps,
             retrieved_chunks=agent_resp.retrieved_chunks,
             telemetry=agent_resp.telemetry,
         )
+
+    @app.post("/ask", response_model=AskResponse)
+    def ask(payload: AskRequest) -> AskResponse:
+        return _run_pipeline(payload)
+
+    @app.post("/ask/stream")
+    def ask_stream(payload: AskRequest) -> StreamingResponse:
+        event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def _worker() -> None:
+            try:
+                result = _run_pipeline(payload, on_event=event_queue.put)
+                event_queue.put({"type": "final", "response": result.model_dump()})
+            except Exception as exc:
+                event_queue.put({"type": "error", "detail": str(exc)})
+            finally:
+                event_queue.put(None)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+        def _event_generator() -> Iterator[str]:
+            while True:
+                item = event_queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(_event_generator(), media_type="text/event-stream")
+
+    @app.get("/benchmark/latest")
+    def benchmark_latest() -> dict[str, Any]:
+        bench_path = cfg.data_dir / "eval" / "m5_benchmark.json"
+        if not bench_path.exists():
+            return {"available": False, "results": [], "markdown": ""}
+        raw = json.loads(bench_path.read_text(encoding="utf-8"))
+        summaries = [ModelBenchmarkSummary.model_validate(item) for item in raw]
+        return {
+            "available": True,
+            "results": [s.model_dump() for s in summaries],
+            "markdown": format_markdown_table(summaries),
+        }
 
     @app.post("/benchmark", response_model=BenchmarkResponse)
     def benchmark(payload: BenchmarkRequest | None = None) -> BenchmarkResponse:
@@ -232,6 +338,10 @@ def create_app(
         if not dataset_path.exists():
             dataset_path = PROJECT_ROOT / "data" / "eval" / "golden_dataset.json"
 
+        # Unload currently active LLM before sequential benchmarking to protect 16 GB RAM
+        if not app.state.custom_llm_injected:
+            app.state.llm.unload()
+
         runner = BenchmarkRunner(
             retriever=app.state.retriever,
             backend_factory=app.state.backend_factory,
@@ -243,5 +353,14 @@ def create_app(
             results=summaries,
             markdown=format_markdown_table(summaries),
         )
+
+    @app.get("/lora/status")
+    def lora_status() -> dict[str, Any]:
+        report_path = cfg.data_dir / "eval" / "lora_benchmark.json"
+        adapter_exists = (cfg.lora_adapter_dir / "adapter_config.json").exists()
+        if not report_path.exists():
+            return {"available": False, "adapter_exists": adapter_exists, "report": None}
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        return {"available": True, "adapter_exists": adapter_exists, "report": report}
 
     return app
