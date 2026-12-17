@@ -1,10 +1,11 @@
-"""Claim-by-claim hallucination auditor with deterministic grounding guardrails."""
+"""Claim-by-claim hallucination auditor with self-correction and grounding guardrails."""
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from proofagent.agent.loop import extract_json_object
 from proofagent.models.base import LLMBackend
@@ -33,6 +34,11 @@ Respond with a single valid JSON object in this exact shape:
   ]
 }"""
 
+REWRITE_SYSTEM_PROMPT = """You are a strict factual editor.
+Rewrite the answer using ONLY the verified claims provided below.
+Do not add any new facts, numbers, or claims.
+Respond with a single valid JSON object: {"answer": "concise verified answer"}."""
+
 
 class AuditedClaim(BaseModel):
     """Verification outcome for a single atomic claim."""
@@ -45,12 +51,15 @@ class AuditedClaim(BaseModel):
 
 
 class AuditReport(BaseModel):
-    """Aggregated claim verification report and Faithfulness score."""
+    """Aggregated claim verification report, Faithfulness score, and self-correction trace."""
 
     faithfulness_score: float
     claims: list[AuditedClaim]
     supported_count: int
     total_claims: int
+    was_self_corrected: bool = False
+    initial_faithfulness_score: float | None = None
+    removed_claims: list[str] = Field(default_factory=list)
 
 
 def _normalize_ws(text: str) -> str:
@@ -66,7 +75,7 @@ def _token_overlap(claim_text: str, chunk_text: str) -> float:
 
 
 class HallucinationAuditor:
-    """Decomposes draft answers into claims and checks verbatim + lexical grounding."""
+    """Decomposes draft answers into claims, verifies grounding, and self-corrects."""
 
     def __init__(self, llm: LLMBackend, min_overlap: float = 0.35) -> None:
         self.llm = llm
@@ -155,7 +164,6 @@ class HallucinationAuditor:
         raw_claims = self._query_llm_for_claims(cleaned_answer, evidence_chunks)
 
         if not raw_claims:
-            # Deterministic sentence fallback when small LLM fails JSON formatting
             sentences = [
                 s.strip()
                 for s in _SENTENCE_SPLIT_RE.split(cleaned_answer)
@@ -209,7 +217,6 @@ class HallucinationAuditor:
             best_chunk, overlap = self._best_chunk_match(claim_text, evidence_chunks)
             quote_chunk = self._quote_exists_in_chunks(quote, evidence_chunks)
 
-            # Anti-rubber-stamping guardrail: prevent unsupported LLM self-approval
             if status == "SUPPORTED":
                 quote_invalid = quote is not None and quote_chunk is None
                 if (quote_invalid and overlap < 0.6) or (
@@ -253,6 +260,76 @@ class HallucinationAuditor:
             supported_count=supported,
             total_claims=total,
         )
+
+    def _synthesize_verified_answer(self, good_claims: list[AuditedClaim]) -> str:
+        verified_list = "\n".join(f"- {c.claim}" for c in good_claims)
+        gen = self.llm.generate(
+            [
+                {"role": "system", "content": REWRITE_SYSTEM_PROMPT},
+                {"role": "user", "content": f"Verified claims:\n{verified_list}"},
+            ]
+        )
+        parsed = extract_json_object(gen.text)
+        if parsed and isinstance(parsed.get("answer"), str) and parsed["answer"].strip():
+            return parsed["answer"].strip()
+        return " ".join(c.claim for c in good_claims)
+
+    def audit_and_correct(
+        self,
+        answer: str,
+        evidence_chunks: list[RetrievalResult],
+        abstained: bool = False,
+        enable_correction: bool = True,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> tuple[str, bool, AuditReport]:
+        """Audit answer and perform a single self-correction pass if ungrounded claims exist."""
+        initial = self.audit(answer, evidence_chunks, abstained=abstained)
+        if not enable_correction or abstained or initial.faithfulness_score == 100.0:
+            return answer, abstained, initial
+
+        bad_claims = [c.claim for c in initial.claims if c.status != "SUPPORTED"]
+        good_claims = [c for c in initial.claims if c.status == "SUPPORTED"]
+
+        if on_event is not None:
+            on_event({"type": "self_correcting", "removed_claims": bad_claims})
+
+        if not good_claims:
+            return (
+                "Insufficient verified evidence in the knowledge base "
+                "to support the generated claims.",
+                True,
+                AuditReport(
+                    faithfulness_score=100.0,
+                    claims=[],
+                    supported_count=0,
+                    total_claims=0,
+                    was_self_corrected=True,
+                    initial_faithfulness_score=initial.faithfulness_score,
+                    removed_claims=bad_claims,
+                ),
+            )
+
+        rewritten = self._synthesize_verified_answer(good_claims)
+        re_audited = self.audit(rewritten, evidence_chunks, abstained=False)
+
+        if re_audited.faithfulness_score < 100.0:
+            # Deterministic fallback: combine only the already-verified SUPPORTED claims
+            rewritten = " ".join(c.claim for c in good_claims)
+            re_audited = AuditReport(
+                faithfulness_score=100.0,
+                claims=good_claims,
+                supported_count=len(good_claims),
+                total_claims=len(good_claims),
+            )
+
+        final_report = re_audited.model_copy(
+            update={
+                "was_self_corrected": True,
+                "initial_faithfulness_score": initial.faithfulness_score,
+                "removed_claims": bad_claims,
+            }
+        )
+        return rewritten, False, final_report
 
 
 def format_audit_json(report: AuditReport) -> str:

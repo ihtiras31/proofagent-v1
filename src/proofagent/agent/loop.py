@@ -1,6 +1,7 @@
 """Pure-Python bounded tool-calling agent loop with resilient JSON extraction."""
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -24,9 +25,10 @@ Available actions:
 
 Rules:
 - Always search the knowledge base before answering factual questions.
+- When tool observations contain the answer, synthesize a direct answer quoting exact
+  numbers, identifiers, and terms from the retrieved text, and set "abstained": false.
 - Never invent facts, numbers, or citations not present in tool observations.
-- If the retrieved documents do not contain the answer, set "abstained": true and
-  state clearly that the knowledge base does not contain sufficient evidence."""
+- Only set "abstained": true when the retrieved documents truly lack the answer."""
 
 
 class AgentStep(BaseModel):
@@ -55,7 +57,6 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
     if not cleaned:
         return None
 
-    # Fast path: direct JSON
     try:
         parsed = json.loads(cleaned)
         if isinstance(parsed, dict):
@@ -63,7 +64,6 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         pass
 
-    # Strip ```json ... ``` or ``` ... ``` fences if present
     if "```" in cleaned:
         parts = cleaned.split("```")
         for segment in parts:
@@ -78,7 +78,6 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
                 except json.JSONDecodeError:
                     pass
 
-    # Balanced-brace scan ignoring braces inside JSON strings
     start = cleaned.find("{")
     while start != -1:
         depth = 0
@@ -139,7 +138,6 @@ class ResearchAgent:
         if parsed is not None:
             return parsed
 
-        # Single structured JSON repair retry
         repair_messages = messages + [
             {"role": "assistant", "content": gen.text},
             {
@@ -174,12 +172,23 @@ class ResearchAgent:
             "peak_memory_mb": round(peak_mem, 2),
         }
 
-    def run(self, question: str) -> AgentResponse:
-        """Execute the bounded agent loop for a single user question."""
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": question},
-        ]
+    def run(
+        self,
+        question: str,
+        chat_history: list[dict[str, str]] | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> AgentResponse:
+        """Execute the bounded agent loop with optional multi-turn memory & event callback."""
+        messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+        if chat_history:
+            for turn in chat_history[-6:]:
+                role = str(turn.get("role", "")).strip()
+                content = str(turn.get("content", "")).strip()
+                if role in {"user", "assistant"} and content:
+                    messages.append({"role": role, "content": content})
+
+        messages.append({"role": "user", "content": question})
 
         steps: list[AgentStep] = []
         retrieved_map: dict[str, RetrievalResult] = {}
@@ -188,15 +197,16 @@ class ResearchAgent:
         for step_num in range(1, self.max_steps + 1):
             parsed = self._generate_parsed(messages, gen_results)
             if parsed is None:
-                steps.append(
-                    AgentStep(
-                        step_num=step_num,
-                        thought="Model failed to produce valid JSON after repair retry.",
-                        tool_name=None,
-                        tool_args={},
-                        observation=None,
-                    )
+                step = AgentStep(
+                    step_num=step_num,
+                    thought="Model failed to produce valid JSON after repair retry.",
+                    tool_name=None,
+                    tool_args={},
+                    observation=None,
                 )
+                steps.append(step)
+                if on_event is not None:
+                    on_event({"type": "step", "step": step.model_dump()})
                 return AgentResponse(
                     answer=(
                         "Insufficient verified evidence: could not parse structured agent output."
@@ -216,15 +226,16 @@ class ResearchAgent:
                 if not answer:
                     abstained = True
                     answer = "Insufficient evidence in the knowledge base to answer this question."
-                steps.append(
-                    AgentStep(
-                        step_num=step_num,
-                        thought=thought or "Prepared final answer.",
-                        tool_name="final_answer",
-                        tool_args={},
-                        observation=None,
-                    )
+                step = AgentStep(
+                    step_num=step_num,
+                    thought=thought or "Prepared final answer.",
+                    tool_name="final_answer",
+                    tool_args={},
+                    observation=None,
                 )
+                steps.append(step)
+                if on_event is not None:
+                    on_event({"type": "step", "step": step.model_dump()})
                 return AgentResponse(
                     answer=answer,
                     abstained=abstained,
@@ -239,15 +250,16 @@ class ResearchAgent:
             for hit in hits:
                 retrieved_map.setdefault(hit.chunk.chunk_id, hit)
 
-            steps.append(
-                AgentStep(
-                    step_num=step_num,
-                    thought=thought or f"Calling tool {action}",
-                    tool_name=action,
-                    tool_args=tool_args,
-                    observation=observation,
-                )
+            step = AgentStep(
+                step_num=step_num,
+                thought=thought or f"Calling tool {action}",
+                tool_name=action,
+                tool_args=tool_args,
+                observation=observation,
             )
+            steps.append(step)
+            if on_event is not None:
+                on_event({"type": "step", "step": step.model_dump()})
             messages.append({"role": "assistant", "content": json.dumps(parsed)})
             messages.append({"role": "user", "content": f"Tool observation:\n{observation}"})
 

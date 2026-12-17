@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel
 from proofagent.config import detect_device
 from proofagent.rag.bm25 import BM25Index, tokenize_text
 from proofagent.rag.loader import DocumentChunk
+from proofagent.rag.reranker import Reranker
 
 
 class Embedder(Protocol):
@@ -90,22 +92,33 @@ class SentenceTransformerEmbedder:
 
 
 class RetrievalResult(BaseModel):
-    """A retrieved chunk enriched with RRF score and individual path ranks."""
+    """A retrieved chunk enriched with RRF score, path ranks, and optional rerank score."""
 
     chunk: DocumentChunk
     score: float
     bm25_rank: int | None = None
     dense_rank: int | None = None
+    rerank_score: float | None = None
 
 
 class HybridRetriever:
-    """Combines BM25 lexical search and dense cosine similarity via Reciprocal Rank Fusion."""
+    """Combines BM25 lexical search, dense similarity via RRF, and optional Cross-Encoder."""
 
-    def __init__(self, embedder: Embedder | None = None, rrf_k: int = 60) -> None:
+    def __init__(
+        self,
+        embedder: Embedder | None = None,
+        rrf_k: int = 60,
+        reranker: Reranker | None = None,
+        candidate_pool: int = 10,
+    ) -> None:
         if rrf_k <= 0:
             raise ValueError(f"rrf_k must be positive, got {rrf_k}")
+        if candidate_pool <= 0:
+            raise ValueError(f"candidate_pool must be positive, got {candidate_pool}")
         self.embedder: Embedder = embedder or HashEmbedder()
         self.rrf_k = rrf_k
+        self.reranker = reranker
+        self.candidate_pool = candidate_pool
         self.chunks: list[DocumentChunk] = []
         self._bm25 = BM25Index()
         self._embeddings: np.ndarray | None = None
@@ -128,8 +141,40 @@ class HybridRetriever:
         self._bm25.fit([c.text for c in self.chunks])
         return len(chunks)
 
+    def list_documents(self) -> list[dict[str, Any]]:
+        """List unique indexed document sources and their chunk counts."""
+        counts = Counter(chunk.source for chunk in self.chunks)
+        return [
+            {"source": source, "chunk_count": counts[source]}
+            for source in sorted(counts)
+        ]
+
+    def remove_document(self, source: str) -> int:
+        """Remove all chunks belonging to `source` and keep BM25/embeddings synchronized."""
+        keep_indices = [idx for idx, c in enumerate(self.chunks) if c.source != source]
+        removed = len(self.chunks) - len(keep_indices)
+        if removed == 0:
+            return 0
+
+        self.chunks = [self.chunks[idx] for idx in keep_indices]
+        if not self.chunks:
+            self._embeddings = None
+            self._bm25 = BM25Index()
+            return removed
+
+        if self._embeddings is not None and self._embeddings.size > 0:
+            self._embeddings = self._embeddings[keep_indices]
+        self._bm25.fit([c.text for c in self.chunks])
+        return removed
+
+    def clear(self) -> None:
+        """Clear all indexed chunks, embeddings, and BM25 state."""
+        self.chunks = []
+        self._embeddings = None
+        self._bm25 = BM25Index()
+
     def search(self, query: str, top_k: int = 4) -> list[RetrievalResult]:
-        """Search indexed chunks using RRF across BM25 and dense cosine rankings."""
+        """Search indexed chunks using RRF and optional second-stage reranking."""
         if not self.chunks or not query.strip() or top_k <= 0:
             return []
 
@@ -172,15 +217,20 @@ class HybridRetriever:
 
         scored.sort(key=lambda item: (-item[1], item[0]))
 
-        return [
+        pool_size = max(top_k, self.candidate_pool) if self.reranker is not None else top_k
+        candidates = [
             RetrievalResult(
                 chunk=self.chunks[idx],
                 score=rrf_score,
                 bm25_rank=b_rank,
                 dense_rank=d_rank,
             )
-            for idx, rrf_score, b_rank, d_rank in scored[:top_k]
+            for idx, rrf_score, b_rank, d_rank in scored[:pool_size]
         ]
+
+        if self.reranker is not None and candidates:
+            return self.reranker.rerank(query, candidates, top_k=top_k)
+        return candidates[:top_k]
 
     def save(self, index_dir: Path) -> None:
         """Persist chunks (JSON) and dense embeddings (.npz) to disk."""
@@ -203,6 +253,7 @@ class HybridRetriever:
         index_dir: Path,
         embedder: Embedder | None = None,
         rrf_k: int = 60,
+        reranker: Reranker | None = None,
     ) -> "HybridRetriever":
         """Restore a persisted HybridRetriever from disk."""
         chunks_path = index_dir / "chunks.json"
@@ -211,7 +262,7 @@ class HybridRetriever:
             raise FileNotFoundError(f"Index files not found in {index_dir}")
 
         raw_chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
-        retriever = cls(embedder=embedder, rrf_k=rrf_k)
+        retriever = cls(embedder=embedder, rrf_k=rrf_k, reranker=reranker)
         retriever.chunks = [DocumentChunk.model_validate(item) for item in raw_chunks]
 
         with np.load(embeddings_path) as data:
