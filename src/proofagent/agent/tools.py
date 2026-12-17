@@ -77,7 +77,9 @@ def _eval_ast_node(node: ast.AST) -> int | float:
 
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name) or node.keywords:
-            raise ValueError("Only direct positional calls to whitelisted math functions are allowed")
+            raise ValueError(
+                "Only direct positional calls to whitelisted math functions are allowed"
+            )
         func = _SAFE_MATH_FUNCS.get(node.func.id)
         if func is None:
             raise ValueError(f"Function '{node.func.id}' is not whitelisted")

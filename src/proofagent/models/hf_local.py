@@ -83,7 +83,8 @@ class HFLocalBackend:
                 add_generation_prompt=True,
             )
         else:
-            prompt_text = "\n".join(f"{m['role']}: {m['content']}" for m in messages) + "\nassistant:"
+            joined = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+            prompt_text = f"{joined}\nassistant:"
 
         inputs = tokenizer(prompt_text, return_tensors="pt").to(self.device)
         input_len = int(inputs["input_ids"].shape[1])

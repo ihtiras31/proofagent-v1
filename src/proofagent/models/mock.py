@@ -38,7 +38,10 @@ class MockLLMBackend:
             text = self._responses[idx]
             self._cursor += 1
         else:
-            text = '{"action": "final_answer", "answer": "Insufficient evidence.", "abstained": true}'
+            text = (
+                '{"action": "final_answer", "answer": "Insufficient evidence.", '
+                '"abstained": true}'
+            )
 
         token_est = max(1, len(text.split()))
         latency = 0.01
