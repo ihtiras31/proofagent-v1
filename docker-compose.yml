@@ -1,0 +1,12 @@
+services:
+  proofagent:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+      - ./data:/app/data
+    restart: unless-stopped
+
+volumes:
+  hf_cache:
