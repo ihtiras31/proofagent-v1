@@ -149,6 +149,10 @@ class HybridRetriever:
             for source in sorted(counts)
         ]
 
+    def get_document_chunks(self, source: str) -> list[DocumentChunk]:
+        """Return all indexed chunks belonging to `source` in order."""
+        return [chunk for chunk in self.chunks if chunk.source == source]
+
     def remove_document(self, source: str) -> int:
         """Remove all chunks belonging to `source` and keep BM25/embeddings synchronized."""
         keep_indices = [idx for idx, c in enumerate(self.chunks) if c.source != source]

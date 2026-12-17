@@ -26,19 +26,69 @@ function renderDocumentsList(docs) {
     const row = document.createElement("div");
     row.className = "flex items-center justify-between gap-2 rounded bg-slate-900/70 px-2.5 py-1.5 border border-slate-800";
     row.innerHTML = `
-      <span class="truncate text-slate-200" title="${escapeHtml(doc.source)}">${escapeHtml(doc.source)} <span class="text-slate-500">(${doc.chunk_count})</span></span>
-      <button type="button" class="text-rose-400 hover:text-rose-300 shrink-0" onclick="deleteDoc('${encodeURIComponent(doc.source)}')">Remove</button>
+      <button type="button" class="truncate text-left text-slate-200 hover:text-sky-300" title="${escapeHtml(doc.source)}" onclick="inspectDocument('${encodeURIComponent(doc.source)}')">${escapeHtml(doc.source)} <span class="text-slate-500">(${doc.chunk_count})</span></button>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-sky-400 hover:text-sky-300" onclick="inspectDocument('${encodeURIComponent(doc.source)}')">View</button>
+        <button type="button" class="text-rose-400 hover:text-rose-300" onclick="deleteDoc('${encodeURIComponent(doc.source)}')">Remove</button>
+      </div>
     `;
     listEl.appendChild(row);
   }
 }
 
 async function deleteDoc(encodedSource) {
-  const res = await fetch(`/documents/${encodedSource}`, { method: "DELETE" });
+  const res = await fetch(`/documents?source=${encodedSource}`, { method: "DELETE" });
   if (res.ok) {
     document.getElementById("ingest-status").textContent = "Document removed from index.";
     await loadHealth();
   }
+}
+
+async function inspectDocument(encodedSource, encodedQuote = "") {
+  const source = decodeURIComponent(encodedSource);
+  let highlightQuote = "";
+  try {
+    highlightQuote = encodedQuote ? decodeURIComponent(encodedQuote) : "";
+  } catch {
+    highlightQuote = encodedQuote || "";
+  }
+  const res = await fetch(`/documents/view?source=${encodeURIComponent(source)}`);
+  if (!res.ok) return;
+  const data = await res.json();
+
+  const panel = document.getElementById("source-inspector");
+  const titleEl = document.getElementById("inspector-source-title");
+  const listEl = document.getElementById("inspector-chunks");
+  titleEl.textContent = data.source;
+  listEl.innerHTML = "";
+
+  const normNeedle = highlightQuote.trim().toLowerCase();
+  for (const ch of data.chunks) {
+    const isHit = normNeedle && ch.text.toLowerCase().includes(normNeedle);
+    const card = document.createElement("div");
+    card.className = `rounded border p-2.5 space-y-1 ${
+      isHit ? "border-amber-400/60 bg-amber-500/10" : "border-slate-800 bg-slate-900/60"
+    }`;
+    let renderedText = escapeHtml(ch.text);
+    if (isHit) {
+      const idx = ch.text.toLowerCase().indexOf(normNeedle);
+      const before = escapeHtml(ch.text.slice(0, idx));
+      const match = escapeHtml(ch.text.slice(idx, idx + highlightQuote.trim().length));
+      const after = escapeHtml(ch.text.slice(idx + highlightQuote.trim().length));
+      renderedText = `${before}<mark class="bg-amber-400/35 text-amber-100 px-0.5 rounded">${match}</mark>${after}`;
+    }
+    card.innerHTML = `
+      <div class="text-[11px] font-mono text-sky-400">${escapeHtml(ch.page_or_line)}</div>
+      <div class="text-slate-200 whitespace-pre-wrap leading-relaxed">${renderedText}</div>
+    `;
+    listEl.appendChild(card);
+  }
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function closeInspector() {
+  document.getElementById("source-inspector").classList.add("hidden");
 }
 
 document.getElementById("reset-docs-btn").addEventListener("click", async () => {
@@ -118,12 +168,36 @@ document.getElementById("note-btn").addEventListener("click", async () => {
   loadHealth();
 });
 
+document.getElementById("github-ingest-btn").addEventListener("click", async () => {
+  const repo = document.getElementById("github-repo-input").value.trim();
+  const statusEl = document.getElementById("ingest-status");
+  if (!repo) {
+    statusEl.textContent = "Enter a GitHub repository (e.g. tiangolo/fastapi).";
+    return;
+  }
+  statusEl.textContent = `Fetching files from ${repo}...`;
+  const res = await fetch("/ingest/github", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo, max_files: 20 }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    statusEl.textContent = `Error: ${data.detail || "GitHub ingest failed"}`;
+    return;
+  }
+  statusEl.textContent = `Indexed ${data.added_chunks} chunks from ${data.sources.length} repo files.`;
+  document.getElementById("github-repo-input").value = "";
+  loadHealth();
+});
+
 document.getElementById("ask-btn").addEventListener("click", async () => {
   const question = document.getElementById("question-input").value.trim();
   if (!question) return;
 
   const modelName = document.getElementById("ask-model-select").value;
   const enableSelfCorrection = document.getElementById("self-correct-toggle").checked;
+  const useLoraAuditor = document.getElementById("lora-auditor-toggle").checked;
   const streamBox = document.getElementById("ask-stream-box");
   const streamStatus = document.getElementById("stream-status-text");
   const streamSteps = document.getElementById("stream-steps-live");
@@ -143,6 +217,7 @@ document.getElementById("ask-btn").addEventListener("click", async () => {
         model_name: modelName,
         chat_history: chatHistory,
         enable_self_correction: enableSelfCorrection,
+        use_lora_auditor: useLoraAuditor,
       }),
     });
 
@@ -231,7 +306,7 @@ function renderAskResults(data) {
         </div>
         ${
           c.evidence_quote
-            ? `<div class="text-[11px] text-slate-400">Quote (${escapeHtml(c.source || "source")}): "${escapeHtml(c.evidence_quote)}"</div>`
+            ? `<div class="text-[11px] text-slate-400">Quote (${escapeHtml(c.source || "source")}): "${escapeHtml(c.evidence_quote)}" ${c.source ? `<button type="button" class="ml-1 text-sky-400 hover:underline" onclick="inspectDocument('${encodeURIComponent(c.source)}', '${encodeURIComponent(c.evidence_quote)}')">Inspect Source</button>` : ""}</div>`
             : ""
         }
       `;
