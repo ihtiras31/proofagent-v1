@@ -25,8 +25,9 @@ Available actions:
 
 Rules:
 - Always search the knowledge base before answering factual questions.
-- When tool observations contain the answer, synthesize a direct answer quoting exact
-  numbers, identifiers, and terms from the retrieved text, and set "abstained": false.
+- Never repeat the exact same tool call twice; once you have an observation, answer directly.
+- In final_answer, "answer" MUST be a concise plain-text sentence (never a nested JSON object),
+  quoting exact numbers, identifiers, and terms from the retrieved text, with "abstained": false.
 - Never invent facts, numbers, or citations not present in tool observations.
 - Only set "abstained": true when the retrieved documents truly lack the answer."""
 
@@ -221,7 +222,13 @@ class ResearchAgent:
             action = str(parsed.get("action", "")).strip()
 
             if action == "final_answer":
-                answer = str(parsed.get("answer", "")).strip()
+                raw_ans = parsed.get("answer", "")
+                if isinstance(raw_ans, dict):
+                    answer = ", ".join(f"{k}: {v}" for k, v in raw_ans.items()).strip()
+                elif isinstance(raw_ans, list):
+                    answer = ", ".join(str(x) for x in raw_ans).strip()
+                else:
+                    answer = str(raw_ans).strip()
                 abstained = bool(parsed.get("abstained", False))
                 if not answer:
                     abstained = True
@@ -246,9 +253,19 @@ class ResearchAgent:
 
             raw_args = parsed.get("args", {})
             tool_args = raw_args if isinstance(raw_args, dict) else {}
-            observation, hits = self.tools.execute(action, tool_args)
-            for hit in hits:
-                retrieved_map.setdefault(hit.chunk.chunk_id, hit)
+            call_sig = (action, json.dumps(tool_args, sort_keys=True))
+            if any(
+                (s.tool_name, json.dumps(s.tool_args, sort_keys=True)) == call_sig
+                for s in steps
+            ):
+                observation = (
+                    "Duplicate tool call skipped. Use your previous observation "
+                    "to output final_answer as a plain-text sentence now."
+                )
+            else:
+                observation, hits = self.tools.execute(action, tool_args)
+                for hit in hits:
+                    retrieved_map.setdefault(hit.chunk.chunk_id, hit)
 
             step = AgentStep(
                 step_num=step_num,
