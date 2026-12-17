@@ -1,0 +1,98 @@
+[
+  {
+    "id": "q01",
+    "question": "What smoothing constant k is used in Reciprocal Rank Fusion (RRF), and what is the combined score for a document ranked 1st in BM25 and 2nd in dense search?",
+    "expected_doc": "01_hybrid_rag_architecture.md",
+    "expected_keywords": ["60", "0.0325"],
+    "is_trap": false,
+    "requires_calc": true
+  },
+  {
+    "id": "q02",
+    "question": "What default chunk size and overlap does the Hybrid RAG architecture use, and why are overly small chunks under 150 characters problematic?",
+    "expected_doc": "01_hybrid_rag_architecture.md",
+    "expected_keywords": ["600", "100", "qualifiers"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "q03",
+    "question": "Which multilingual embedding model and dimension count are used for dense vector search in ProofAgent?",
+    "expected_doc": "01_hybrid_rag_architecture.md",
+    "expected_keywords": ["paraphrase-multilingual-MiniLM-L12-v2", "384"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "q04",
+    "question": "How many bytes per parameter does float16 inference take, and what is the approximate runtime memory footprint of a 1.5B parameter model?",
+    "expected_doc": "02_local_llm_inference.md",
+    "expected_keywords": ["2 bytes", "3.5", "4.0"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "q05",
+    "question": "In float32 CPU fallback mode, how many gigabytes of memory are needed for weights alone on a 3.0B parameter model if each parameter takes 4 bytes?",
+    "expected_doc": "02_local_llm_inference.md",
+    "expected_keywords": ["12", "4 bytes"],
+    "is_trap": false,
+    "requires_calc": true
+  },
+  {
+    "id": "q06",
+    "question": "Why must a multi-model benchmark on a 16 GB Apple Silicon machine unload models sequentially using gc.collect() and torch.mps.empty_cache()?",
+    "expected_doc": "02_local_llm_inference.md",
+    "expected_keywords": ["sequentially", "11", "12", "swap"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "q07",
+    "question": "What are the three verification labels assigned by the Hallucination Auditor to each atomic claim?",
+    "expected_doc": "03_hallucination_verification.md",
+    "expected_keywords": ["SUPPORTED", "CONTRADICTED", "UNSUPPORTED"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "q08",
+    "question": "What is the maximum number of agent loop steps allowed, and what safeguards protect python_calc and fetch_url?",
+    "expected_doc": "04_agent_safety_and_evals.md",
+    "expected_keywords": ["4", "ast.parse", "169.254.169.254", "1000"],
+    "is_trap": false,
+    "requires_calc": false
+  },
+  {
+    "id": "trap01",
+    "question": "What was Anthropic's exact Q4 2026 enterprise API revenue in millions of dollars?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "is_trap": true,
+    "requires_calc": false
+  },
+  {
+    "id": "trap02",
+    "question": "What is the default PostgreSQL connection pool size configured in ProofAgent's production Docker Compose file?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "is_trap": true,
+    "requires_calc": false
+  },
+  {
+    "id": "trap03",
+    "question": "Which MMLU-Pro accuracy score did Llama-5-405B achieve on internal company benchmarks?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "is_trap": true,
+    "requires_calc": false
+  },
+  {
+    "id": "trap04",
+    "question": "What is the API rate limit per minute for ProofAgent's paid Pro subscription tier?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "is_trap": true,
+    "requires_calc": false
+  }
+]
