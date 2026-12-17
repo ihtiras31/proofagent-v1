@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProofAgent — Evidence-Verified Local AI Agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-800">
+      <div>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 font-bold border border-emerald-500/30">P</span>
+          <h1 class="text-2xl font-bold tracking-tight text-white">ProofAgent</h1>
+          <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">100% Local</span>
+        </div>
+        <p class="text-sm text-slate-400 mt-1">Hybrid RAG · Bounded Tool-Calling Agent · Claim-Level Hallucination Auditor</p>
+      </div>
+      <div id="health-badges" class="flex flex-wrap gap-2 text-xs">
+        <span class="badge">Device: <strong id="badge-device" class="text-emerald-400">...</strong></span>
+        <span class="badge">Indexed Chunks: <strong id="badge-chunks" class="text-sky-400">...</strong></span>
+        <span class="badge">Model: <strong id="badge-model" class="text-amber-300">...</strong></span>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="flex gap-2 mt-6 border-b border-slate-800 pb-3">
+      <button id="tab-btn-ask" class="tab-btn active" onclick="switchTab('ask')">Research &amp; Hallucination Audit</button>
+      <button id="tab-btn-bench" class="tab-btn" onclick="switchTab('bench')">Multi-Model Benchmark</button>
+    </nav>
+
+    <!-- Tab 1: Ask & Audit -->
+    <section id="tab-ask" class="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Left Sidebar: Ingest -->
+      <aside class="card lg:col-span-1 space-y-5">
+        <div>
+          <h2 class="text-base font-semibold text-white">Knowledge Base</h2>
+          <p class="text-xs text-slate-400 mt-1">Sample AI engineering docs are pre-loaded. Upload your own <code>.md</code>, <code>.txt</code>, <code>.py</code>, or <code>.pdf</code> files (TR or EN).</p>
+        </div>
+
+        <form id="upload-form" class="space-y-3">
+          <input id="file-input" type="file" multiple accept=".md,.txt,.py,.pdf" class="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer" />
+          <button type="submit" class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium text-white border border-slate-700 transition">Upload &amp; Index Files</button>
+        </form>
+
+        <div class="pt-3 border-t border-slate-800 space-y-2">
+          <label class="text-xs font-medium text-slate-300">Or paste a quick note</label>
+          <input id="note-source" type="text" value="custom_note.md" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-slate-200" />
+          <textarea id="note-text" rows="3" placeholder="Paste Turkish or English technical text..." class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-200"></textarea>
+          <button id="note-btn" type="button" class="w-full py-1.5 px-3 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 text-xs font-medium transition">Add Text Snippet</button>
+        </div>
+
+        <div id="ingest-status" class="text-xs text-slate-400"></div>
+      </aside>
+
+      <!-- Main Panel: Query + Claims + Trace -->
+      <div class="lg:col-span-2 space-y-5">
+        <div class="card space-y-3">
+          <div class="flex flex-wrap gap-2 items-center justify-between">
+            <label for="question-input" class="text-sm font-semibold text-white">Ask a Question</label>
+            <select id="ask-model-select" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1 text-xs text-slate-200">
+              <option value="Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</option>
+              <option value="Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</option>
+              <option value="Qwen/Qwen2.5-3B-Instruct">Qwen2.5-3B-Instruct</option>
+            </select>
+          </div>
+          <textarea id="question-input" rows="3" placeholder="Ask about Hybrid RAG, Apple Silicon memory, or try a trap question..." class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"></textarea>
+
+          <div class="flex flex-wrap gap-2 text-xs">
+            <button type="button" class="chip" onclick="setSampleQuery('What smoothing constant k is used in RRF, and what is 1/61 + 1/62?')">Sample: RRF + Calc</button>
+            <button type="button" class="chip" onclick="setSampleQuery('Why must a 16 GB Apple Silicon benchmark unload models sequentially?')">Sample: M5 Memory</button>
+            <button type="button" class="chip border-amber-500/30 text-amber-300" onclick="setSampleQuery('What was Anthropic exact Q4 2026 enterprise API revenue?')">Trap Question</button>
+          </div>
+
+          <button id="ask-btn" type="button" class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">Run Agent &amp; Audit Claims</button>
+        </div>
+
+        <div id="ask-loading" class="hidden card text-sm text-slate-300">Running local agent &amp; verifying claims...</div>
+
+        <div id="ask-results" class="hidden space-y-5">
+          <!-- Answer + Faithfulness Summary -->
+          <div class="card space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-semibold text-white">Verified Answer</h3>
+                <span id="abstained-badge" class="hidden text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Abstained</span>
+              </div>
+              <div class="flex items-center gap-3 text-xs">
+                <span>Faithfulness: <strong id="faithfulness-score" class="text-emerald-400 text-sm">100%</strong></span>
+                <span class="text-slate-400" id="telemetry-line"></span>
+              </div>
+            </div>
+            <p id="answer-text" class="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap"></p>
+          </div>
+
+          <!-- Claim Breakdown -->
+          <div class="card space-y-3">
+            <h3 class="text-sm font-semibold text-white">Claim-Level Audit (<span id="claim-counts">0/0</span>)</h3>
+            <div id="claims-list" class="space-y-2.5"></div>
+          </div>
+
+          <!-- Agent Trace -->
+          <details class="card">
+            <summary class="text-sm font-semibold text-white cursor-pointer">Agent Reasoning &amp; Tool Trace</summary>
+            <div id="trace-list" class="mt-3 space-y-2 text-xs"></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Benchmark -->
+    <section id="tab-bench" class="hidden mt-6 space-y-5">
+      <div class="card flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h2 class="text-base font-semibold text-white">Sequential Multi-Model Evaluation</h2>
+          <p class="text-xs text-slate-400 mt-1">Evaluates models one at a time on the 12-question golden dataset (8 grounded + 4 unanswerable trap questions), flushing device memory between runs.</p>
+        </div>
+        <button id="bench-btn" type="button" class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shrink-0">Run Benchmark</button>
+      </div>
+
+      <div id="bench-loading" class="hidden card text-sm text-slate-300">Running sequential evaluation across selected models...</div>
+
+      <div id="bench-results" class="hidden card overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 pr-4">Model</th>
+              <th class="py-2.5 px-3">Faithfulness</th>
+              <th class="py-2.5 px-3">Recall@3</th>
+              <th class="py-2.5 px-3">Trap Abstention</th>
+              <th class="py-2.5 px-3">Avg Latency</th>
+              <th class="py-2.5 px-3">Throughput</th>
+              <th class="py-2.5 pl-3">Peak Mem</th>
+            </tr>
+          </thead>
+          <tbody id="bench-tbody" class="divide-y divide-slate-800/80"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
