@@ -1,0 +1,36 @@
+{
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "device": "mps",
+  "epochs": 4,
+  "trainable_params": 1081344,
+  "total_params": 495114112,
+  "trainable_params_pct": 0.2184,
+  "train_duration_sec": 54.71,
+  "loss_history": [
+    0.1825,
+    0.0688,
+    0.0319,
+    0.0181
+  ],
+  "base_metrics": {
+    "accuracy_pct": 66.67,
+    "macro_f1_pct": 54.74,
+    "per_class_f1": {
+      "SUPPORTED": 95.24,
+      "CONTRADICTED": 0.0,
+      "UNSUPPORTED": 68.97
+    },
+    "total_samples": 30
+  },
+  "lora_metrics": {
+    "accuracy_pct": 90.0,
+    "macro_f1_pct": 89.5,
+    "per_class_f1": {
+      "SUPPORTED": 95.24,
+      "CONTRADICTED": 82.35,
+      "UNSUPPORTED": 90.91
+    },
+    "total_samples": 30
+  },
+  "adapter_dir": "/Users/emirhan/.gemini/antigravity/scratch/proofagent/data/lora_auditor"
+}

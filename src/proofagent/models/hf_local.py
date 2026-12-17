@@ -4,6 +4,7 @@ import gc
 import resource
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from proofagent.config import detect_device
@@ -21,9 +22,15 @@ def _process_rss_mb() -> float:
 class HFLocalBackend:
     """Lazy-loading local Hugging Face causal LM runner with explicit memory unloading."""
 
-    def __init__(self, model_name: str, device: str | None = None) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        device: str | None = None,
+        lora_adapter_path: Path | None = None,
+    ) -> None:
         self.model_name = model_name
         self.device = device or detect_device()
+        self.lora_adapter_path = lora_adapter_path
         self._model: Any = None
         self._tokenizer: Any = None
         self._torch: Any = None
@@ -50,6 +57,13 @@ class HFLocalBackend:
             self.model_name,
             torch_dtype=dtype,
         )
+        if (
+            self.lora_adapter_path is not None
+            and (self.lora_adapter_path / "adapter_config.json").exists()
+        ):
+            from peft import PeftModel  # type: ignore[import-not-found]
+
+            model = PeftModel.from_pretrained(model, str(self.lora_adapter_path))
         model.to(self.device)
         model.eval()
 
